@@ -1,0 +1,277 @@
+--------------------------------------------------
+-- SERVICES
+--------------------------------------------------
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local lp = Players.LocalPlayer
+
+--------------------------------------------------
+-- STATE
+--------------------------------------------------
+local ESP_POHON = false
+local ESP_BATU = false
+local ESP_PLAYER = false
+local ESP_ENABLED = false
+local AUTO_FARM = false
+
+local espCache = {}
+local MENU_VISIBLE = true
+
+--------------------------------------------------
+-- UTIL
+--------------------------------------------------
+local function getHRP()
+    return lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+end
+
+local function getPart(obj)
+    if obj:IsA("Model") then
+        return obj:FindFirstChild("HumanoidRootPart")
+            or obj.PrimaryPart
+            or obj:FindFirstChildWhichIsA("BasePart")
+    elseif obj:IsA("BasePart") then
+        return obj
+    end
+end
+
+local function isTree(name)
+    name = name:lower()
+    return name:find("tree") or name:find("palm") or name:find("wood")
+end
+
+local function isRock(name)
+    name = name:lower()
+    return name:find("rock") or name:find("stone") or name:find("ore")
+end
+
+--------------------------------------------------
+-- CLEAR ESP (FIX OFF)
+--------------------------------------------------
+local function clearAllESP()
+    for _,v in pairs(espCache) do
+        if v.hl then v.hl:Destroy() end
+        if v.bb then v.bb:Destroy() end
+    end
+    table.clear(espCache)
+end
+
+--------------------------------------------------
+-- CREATE ESP
+--------------------------------------------------
+local function createESP(obj,color,label)
+    if espCache[obj] or not ESP_ENABLED then return end
+    local part = getPart(obj)
+    if not part then return end
+
+    local hl = Instance.new("Highlight")
+    hl.FillColor = color
+    hl.OutlineColor = color
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Adornee = obj
+    hl.Parent = game.CoreGui
+
+    local bb = Instance.new("BillboardGui")
+    bb.Size = UDim2.fromOffset(150,40)
+    bb.AlwaysOnTop = true
+    bb.Adornee = part
+    bb.Parent = game.CoreGui
+
+    local txt = Instance.new("TextLabel",bb)
+    txt.Size = UDim2.fromScale(1,1)
+    txt.BackgroundTransparency = 1
+    txt.TextColor3 = color
+    txt.TextStrokeTransparency = 0
+    txt.TextScaled = true
+    txt.Font = Enum.Font.SourceSansBold
+    txt.Text = label
+
+    espCache[obj] = {hl=hl, bb=bb, txt=txt, part=part, label=label}
+end
+
+--------------------------------------------------
+-- ESP SCAN LOOP
+--------------------------------------------------
+task.spawn(function()
+    while task.wait(1) do
+        if not ESP_ENABLED then continue end
+        for _,obj in pairs(workspace:GetDescendants()) do
+            local n = obj.Name
+            if ESP_POHON and isTree(n) then
+                createESP(obj, Color3.fromRGB(0,200,0), "POHON")
+            elseif ESP_BATU and isRock(n) then
+                createESP(obj, Color3.fromRGB(180,180,180), "BATU")
+            elseif ESP_PLAYER and Players:GetPlayerFromCharacter(obj)
+                and obj ~= lp.Character then
+                createESP(obj, Color3.fromRGB(0,170,255), "PLAYER")
+            end
+        end
+    end
+end)
+
+--------------------------------------------------
+-- DISTANCE UPDATE
+--------------------------------------------------
+RunService.RenderStepped:Connect(function()
+    local hrp = getHRP()
+    if not hrp then return end
+    for _,v in pairs(espCache) do
+        if v.part and v.txt then
+            local d = (hrp.Position - v.part.Position).Magnitude
+            v.txt.Text = v.label.." | "..math.floor(d).."m"
+        end
+    end
+end)
+
+--------------------------------------------------
+-- AUTO FARM LOCK + PRIORITY
+--------------------------------------------------
+local LOCKED_TARGET = nil
+local MAX_LOCK_DISTANCE = 120
+
+task.spawn(function()
+    while task.wait(0.4) do
+        if not AUTO_FARM then
+            LOCKED_TARGET = nil
+            continue
+        end
+
+        local hrp = getHRP()
+        if not hrp then
+            LOCKED_TARGET = nil
+            continue
+        end
+
+        -- VALIDASI LOCK
+        if LOCKED_TARGET then
+            if not LOCKED_TARGET.Parent then
+                LOCKED_TARGET = nil
+            else
+                local d = (hrp.Position - LOCKED_TARGET.Position).Magnitude
+                if d <= MAX_LOCK_DISTANCE then
+                    hrp.CFrame = LOCKED_TARGET.CFrame * CFrame.new(0,3,0)
+                    continue
+                else
+                    LOCKED_TARGET = nil
+                end
+            end
+        end
+
+        -- PRIORITAS POHON
+        local closestTree, td = nil, math.huge
+        for obj,_ in pairs(espCache) do
+            if isTree(obj.Name) then
+                local p = getPart(obj)
+                if p then
+                    local d = (hrp.Position - p.Position).Magnitude
+                    if d < td then
+                        td = d
+                        closestTree = p
+                    end
+                end
+            end
+        end
+
+        if closestTree then
+            LOCKED_TARGET = closestTree
+            hrp.CFrame = closestTree.CFrame * CFrame.new(0,3,0)
+            continue
+        end
+
+        -- BATU JIKA TIDAK ADA POHON
+        local closestRock, rd = nil, math.huge
+        for obj,_ in pairs(espCache) do
+            if isRock(obj.Name) then
+                local p = getPart(obj)
+                if p then
+                    local d = (hrp.Position - p.Position).Magnitude
+                    if d < rd then
+                        rd = d
+                        closestRock = p
+                    end
+                end
+            end
+        end
+
+        if closestRock then
+            LOCKED_TARGET = closestRock
+            hrp.CFrame = closestRock.CFrame * CFrame.new(0,3,0)
+        end
+    end
+end)
+
+--------------------------------------------------
+-- GUI
+--------------------------------------------------
+local gui = Instance.new("ScreenGui", game.CoreGui)
+gui.Name = "NUMBER_MENU"
+
+local frame = Instance.new("Frame", gui)
+frame.Size = UDim2.fromOffset(240,220)
+frame.Position = UDim2.fromScale(0.02,0.25)
+frame.BackgroundColor3 = Color3.fromRGB(20,20,20)
+frame.Active = true
+frame.Draggable = true
+
+local buttons = {}
+
+local function updateESPState()
+    ESP_ENABLED = ESP_POHON or ESP_BATU or ESP_PLAYER
+    if not ESP_ENABLED then clearAllESP() end
+end
+
+local function makeBtn(key,text,y,cb)
+    local b = Instance.new("TextButton",frame)
+    b.Size = UDim2.fromOffset(220,32)
+    b.Position = UDim2.fromOffset(10,y)
+    b.BackgroundColor3 = Color3.fromRGB(45,45,45)
+    b.TextColor3 = Color3.new(1,1,1)
+    b.Font = Enum.Font.SourceSansBold
+    b.TextSize = 15
+    b.Text = key.." "..text.." : OFF"
+    b.MouseButton1Click:Connect(function() cb(b) end)
+    buttons[key]=b
+end
+
+local y=15
+makeBtn("1","ESP POHON",y,function(b)
+    ESP_POHON=not ESP_POHON
+    updateESPState()
+    b.Text="1 ESP POHON : "..(ESP_POHON and "ON" or "OFF")
+end)
+
+y+=38
+makeBtn("2","ESP BATU",y,function(b)
+    ESP_BATU=not ESP_BATU
+    updateESPState()
+    b.Text="2 ESP BATU : "..(ESP_BATU and "ON" or "OFF")
+end)
+
+y+=38
+makeBtn("3","ESP PLAYER",y,function(b)
+    ESP_PLAYER=not ESP_PLAYER
+    updateESPState()
+    b.Text="3 ESP PLAYER : "..(ESP_PLAYER and "ON" or "OFF")
+end)
+
+y+=38
+makeBtn("4","AUTO FARM",y,function(b)
+    AUTO_FARM=not AUTO_FARM
+    b.Text="4 AUTO FARM : "..(AUTO_FARM and "ON" or "OFF")
+end)
+
+--------------------------------------------------
+-- HOTKEY
+--------------------------------------------------
+UserInputService.InputBegan:Connect(function(input,gp)
+    if gp then return end
+    if input.KeyCode==Enum.KeyCode.One then buttons["1"]:Activate()
+    elseif input.KeyCode==Enum.KeyCode.Two then buttons["2"]:Activate()
+    elseif input.KeyCode==Enum.KeyCode.Three then buttons["3"]:Activate()
+    elseif input.KeyCode==Enum.KeyCode.Four then buttons["4"]:Activate()
+    elseif input.KeyCode==Enum.KeyCode.RightShift then
+        MENU_VISIBLE=not MENU_VISIBLE
+        frame.Visible=MENU_VISIBLE
+    end
+end)
